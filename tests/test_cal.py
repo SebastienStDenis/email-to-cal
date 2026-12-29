@@ -6,7 +6,13 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
-from email_to_cal.cal import CalendarClient, CalendarUnavailable, build_ical, event_uid
+from email_to_cal.cal import (
+    CalendarClient,
+    CalendarUnavailable,
+    CalendarUnreachable,
+    build_ical,
+    event_uid,
+)
 from email_to_cal.config import Settings
 from email_to_cal.prefs import Prefs
 from email_to_cal.schema import EventLocation, ExtractedEvent
@@ -287,5 +293,25 @@ def test_a_rejected_password_says_so_rather_than_retrying(settings: Settings) ->
         settings,
         client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(401))),
     )
-    with pytest.raises(CalendarUnavailable, match="app-specific password"):
+    with pytest.raises(CalendarUnavailable, match="app-specific password") as caught:
+        client.calendars()
+    assert not isinstance(caught.value, CalendarUnreachable)
+
+
+def test_no_answer_from_the_server_is_worth_retrying(settings: Settings) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Temporary failure in name resolution", request=request)
+
+    client = CalendarClient(settings, client=httpx.Client(transport=httpx.MockTransport(fail)))
+    with pytest.raises(CalendarUnreachable, match="name resolution"):
+        client.calendars()
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_a_failing_server_is_worth_retrying(settings: Settings, status: int) -> None:
+    client = CalendarClient(
+        settings,
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(status))),
+    )
+    with pytest.raises(CalendarUnreachable, match=str(status)):
         client.calendars()

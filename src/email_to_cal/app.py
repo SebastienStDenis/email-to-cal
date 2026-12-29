@@ -13,7 +13,14 @@ import time
 
 import anthropic
 
-from .cal import BuiltEvent, CalendarClient, CalendarUnavailable, build_ical, mail_link
+from .cal import (
+    BuiltEvent,
+    CalendarClient,
+    CalendarUnavailable,
+    CalendarUnreachable,
+    build_ical,
+    mail_link,
+)
 from .config import STATE_FILE, Settings
 from .llm import Extractor
 from .mailbox import AuthenticationFatal, FlaggedMail, Mailbox, sleep_with_backoff
@@ -94,11 +101,14 @@ def run(settings: Settings, prefs: Prefs, stopping: threading.Event) -> None:
     with Store(STATE_FILE) as store:
         calendar = CalendarClient(settings)
         try:
-            calendar_urls = calendar.resolve(prefs.calendars)
+            calendar_urls = _resolve_calendars(calendar, prefs, stopping)
         except CalendarUnavailable as exc:
             log.critical("cannot open the calendars", exc_info=True)
             notifier.fatal(str(exc))
             raise
+        if calendar_urls is None:
+            log.info("stopped cleanly")
+            return
         for name, url in sorted(calendar_urls.items()):
             log.info("calendar %r -> %s", name, url)
 
@@ -140,6 +150,26 @@ def run(settings: Settings, prefs: Prefs, stopping: threading.Event) -> None:
 
         mailbox.close()
         log.info("stopped cleanly")
+
+
+def _resolve_calendars(
+    calendar: CalendarClient, prefs: Prefs, stopping: threading.Event
+) -> dict[str, str] | None:
+    """Look up the calendars, waiting out a server that cannot be reached.
+
+    After a reboot the container can be up before the network is, so an unreachable
+    server is retried. A refusal needs someone to act, so it is raised. Returns None when
+    told to stop first.
+    """
+    attempt = 0
+    while not stopping.is_set():
+        try:
+            return calendar.resolve(prefs.calendars)
+        except CalendarUnreachable:
+            log.warning("cannot reach the calendars; will retry", exc_info=True)
+            sleep_with_backoff(attempt, stopping)
+            attempt += 1
+    return None
 
 
 def _handle(
