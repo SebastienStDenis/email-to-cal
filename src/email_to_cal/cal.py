@@ -60,6 +60,10 @@ class CalendarUnavailable(RuntimeError):
     """The calendar server refused us, or the configured calendar is not there."""
 
 
+class CalendarUnreachable(CalendarUnavailable):
+    """The calendar server did not answer, or is failing: worth asking again later."""
+
+
 def event_uid(message_id: str, event: ExtractedEvent) -> str:
     """A stable UID derived from the source message and the event's identity.
 
@@ -249,11 +253,15 @@ class CalendarClient:
                 headers={"Depth": depth, "Content-Type": "application/xml; charset=utf-8"},
             )
         except httpx.HTTPError as exc:
-            raise CalendarUnavailable(f"cannot reach {url}: {exc}") from exc
+            raise CalendarUnreachable(f"cannot reach {url}: {exc}") from exc
         if response.status_code in (401, 403):
             raise CalendarUnavailable(
                 "the calendar server rejected the Apple ID and app-specific password. "
                 "Changing the Apple ID password revokes every app-specific password."
+            )
+        if response.status_code == 429 or response.status_code >= 500:
+            raise CalendarUnreachable(
+                f"{url} answered {response.status_code}: {response.text[:300]}"
             )
         if response.status_code != 207:
             raise CalendarUnavailable(
