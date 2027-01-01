@@ -211,6 +211,35 @@ Or from the app: the **Version** row under **Settings → Preferences → Advanc
 which commit is running and whether the registry holds a newer one, and with Watchtower
 in the stack it has an **Update** button. See [`docs/updates.md`](docs/updates.md).
 
+### On a tailnet
+
+To reach the portal from your phone without opening it to the local network, run
+`examples/tailscale/` instead. It gives email-to-cal a Tailscale device and certificate of
+its own, publishes no port on the host, and includes Watchtower:
+
+```sh
+cd examples/tailscale
+cp .env.example .env
+$EDITOR .env
+docker compose up -d
+```
+
+`.env` needs two values:
+
+- `TS_AUTHKEY`: an auth key from the
+  [Keys page of the admin console](https://login.tailscale.com/admin/settings/keys).
+  Without one the sidecar waits only about a minute for its sign-in link to be approved,
+  then restarts with a new link, and the old one no longer works.
+- `WATCHTOWER_HTTP_API_TOKEN`: any long random string.
+
+The tailnet needs **HTTPS Certificates** enabled once, on the
+[DNS page](https://login.tailscale.com/admin/dns). Once the device appears on the
+[Machines page](https://login.tailscale.com/admin/machines), disable its key expiry, or
+it drops off the tailnet when the key runs out.
+
+The portal is then at `https://email-to-cal.<tailnet>.ts.net`, for anything your tailnet
+lets reach it.
+
 ### Running from a checkout
 
 ```sh
